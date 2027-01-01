@@ -3,6 +3,8 @@ const PATH = ['trepet07186-eng', 'radar-pfo-web', 'main', 'radar_state.json'].jo
 const DATA_URL = 'https://' + HOST + '/' + PATH;
 
 let uLat = null, uLon = null, targetAz = 0, heading = 0;
+let smoothHeading = null;
+let sensorActive = false;
 
 const SVG = {
   uav: '<svg viewBox="0 0 24 24"><path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg>',
@@ -15,20 +17,38 @@ document.getElementById('icon').innerHTML = SVG.safe;
 function calcGeo(lat1, lon1, lat2, lon2) {
   const R = 6371, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
   const dLat = rad(lat2 - lat1), dLon = rad(lon2 - lon1);
-  const a = Math.sin(dLat/2)**2 + Math.cos(rad(lat1))*Math.cos(rad(lat2))*Math.sin(dLon/2)**2;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLon / 2) ** 2;
   const dist = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   const y = Math.sin(dLon) * Math.cos(rad(lat2));
-  const x = Math.cos(rad(lat1))*Math.sin(rad(lat2)) - Math.sin(rad(lat1))*Math.cos(rad(lat2))*Math.cos(dLon);
+  const x = Math.cos(rad(lat1)) * Math.sin(rad(lat2)) - Math.sin(rad(lat1)) * Math.cos(rad(lat2)) * Math.cos(dLon);
   return { dist, brng: (deg(Math.atan2(y, x)) + 360) % 360 };
 }
+
 function dirName(d) {
   const dirs = ['С', 'СВ', 'В', 'ЮВ', 'Ю', 'ЮЗ', 'З', 'СЗ'];
   return dirs[Math.round(d / 45) % 8] + ' (' + Math.round(d) + '°)';
 }
 
 function renderCompass() {
-  document.getElementById('ring').style.transform = `rotate(${-heading}deg)`;
-  document.getElementById('arrow').style.transform = `rotate(${(targetAz - heading + 360) % 360}deg)`;
+  const ring = document.getElementById('ring');
+  const arrow = document.getElementById('arrow');
+  if (ring) ring.style.transform = `rotate(${-heading}deg)`;
+  if (arrow) arrow.style.transform = `rotate(${(targetAz - heading + 360) % 360}deg)`;
+}
+
+function updateHeading(rawDeg) {
+  const screenAngle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+  const target = (rawDeg + screenAngle + 360) % 360;
+
+  if (smoothHeading === null) {
+    smoothHeading = target;
+  } else {
+    // Плавное сглаживание по кратчайшей дуге (без рывков при переходе через 0/360)
+    let diff = ((target - smoothHeading + 540) % 360) - 180;
+    smoothHeading = (smoothHeading + diff * 0.15 + 360) % 360;
+  }
+  heading = smoothHeading;
+  renderCompass();
 }
 
 let userRegion = '';
@@ -51,7 +71,7 @@ function cleanText(str) {
 
 async function syncAlerts() {
   try {
-    if (!userRegion && uLat) await detectRegion(uLat, uLon);
+    if (!userRegion && uLat !== null) await detectRegion(uLat, uLon);
     const res = await fetch(DATA_URL + '?t=' + Date.now());
     const data = await res.json();
     const active = (data.points || []).filter(p =>
@@ -59,7 +79,6 @@ async function syncAlerts() {
     );
     const banner = document.getElementById('banner'), comp = document.getElementById('compass');
 
-    // Ищем совпадение по региону пользователя или ближайшую цель в пределах 250 км (соседний регион)
     let matched = [];
     active.forEach(p => {
       const g = calcGeo(uLat, uLon, p.lat, p.lon);
@@ -71,7 +90,8 @@ async function syncAlerts() {
     const near = matched[0] || null;
 
     if (!near) {
-      banner.className = 'banner safe'; comp.className = 'compass safe';
+      banner.className = 'banner safe';
+      comp.className = 'compass safe';
       document.getElementById('title').textContent = 'В РЕГИОНЕ СПОКОЙНО';
       document.getElementById('time').textContent = 'Обновлено: ' + (data.updated_at || '');
       document.getElementById('desc').textContent = userRegion
@@ -104,14 +124,6 @@ async function syncAlerts() {
   }
 }
 
-let sensorActive = false;
-
-function updateHeading(deg) {
-  const screenAngle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
-  heading = (deg + screenAngle + 360) % 360;
-  renderCompass();
-}
-
 function onOrient(e) {
   if (sensorActive) return;
   if (typeof e.webkitCompassHeading === 'number') {
@@ -124,10 +136,9 @@ function onOrient(e) {
 }
 
 document.getElementById('btn').addEventListener('click', async () => {
-  // 1. Пробуем современный AbsoluteOrientationSensor (Android / Chrome / MAX WebView)
   if ('AbsoluteOrientationSensor' in window) {
     try {
-      const sensor = new AbsoluteOrientationSensor({ frequency: 30, referenceFrame: 'device' });
+      const sensor = new AbsoluteOrientationSensor({ frequency: 20, referenceFrame: 'device' });
       sensor.addEventListener('reading', () => {
         sensorActive = true;
         const [x, y, z, w] = sensor.quaternion;
@@ -139,7 +150,6 @@ document.getElementById('btn').addEventListener('click', async () => {
     } catch (e) {}
   }
 
-  // 2. Запасной вариант для iOS и старых браузеров
   if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
     try {
       if (await DeviceOrientationEvent.requestPermission() === 'granted') {
