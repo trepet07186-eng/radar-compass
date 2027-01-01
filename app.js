@@ -115,7 +115,7 @@ function onOrient(e) {
   if (typeof e.webkitCompassHeading === 'number') {
     compass = e.webkitCompassHeading;
   } else if (typeof e.alpha === 'number') {
-    compass = 360 - e.alpha;
+    compass = (360 - e.alpha + 180) % 360;
   }
 
   if (compass !== null) {
