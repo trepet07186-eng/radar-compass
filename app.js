@@ -5,6 +5,8 @@ const DATA_URL = 'https://' + HOST + '/' + PATH;
 let uLat = null, uLon = null, targetAz = 0, heading = 0;
 let smoothHeading = null;
 let sensorActive = false;
+let isTestMode = false;
+let testTimer = null;
 
 const SVG = {
   uav: '<svg viewBox="0 0 24 24"><path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg>',
@@ -12,7 +14,43 @@ const SVG = {
   safe: '<svg viewBox="0 0 24 24"><path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3zm-1.06 13.54L7.4 12l1.41-1.41 2.12 2.12 4.24-4.24 1.41 1.41-5.64 5.66z"/></svg>'
 };
 
-document.getElementById('icon').innerHTML = SVG.safe;
+const iconEl = document.getElementById('icon');
+iconEl.innerHTML = SVG.safe;
+
+// Долгое нажатие (1 сек) на центральную иконку запускает 5-секундный тест
+let pressTimer = null;
+const startPress = (e) => {
+  if (isTestMode) return;
+  pressTimer = setTimeout(() => {
+    isTestMode = true;
+    syncAlerts();
+    clearTimeout(testTimer);
+    testTimer = setTimeout(() => {
+      isTestMode = false;
+      if (uLat !== null) {
+        syncAlerts();
+      } else {
+        document.getElementById('banner').className = 'banner safe';
+        document.getElementById('compass').className = 'compass safe';
+        document.getElementById('title').textContent = 'ОЖИДАНИЕ ЗАПУСКА';
+        document.getElementById('time').textContent = 'Нажмите кнопку ниже';
+        document.getElementById('desc').textContent = 'Приложение определит вашу геопозицию и покажет направление до ближайшей фиксации';
+        iconEl.innerHTML = SVG.safe;
+        document.getElementById('vDir').textContent = '—';
+        document.getElementById('vDist').textContent = '—';
+        document.getElementById('vEta').textContent = '—';
+      }
+    }, 5000);
+  }, 1000);
+};
+const cancelPress = () => clearTimeout(pressTimer);
+
+iconEl.addEventListener('touchstart', startPress, { passive: true });
+iconEl.addEventListener('touchend', cancelPress);
+iconEl.addEventListener('touchcancel', cancelPress);
+iconEl.addEventListener('mousedown', startPress);
+iconEl.addEventListener('mouseup', cancelPress);
+iconEl.addEventListener('mouseleave', cancelPress);
 
 function calcGeo(lat1, lon1, lat2, lon2) {
   const R = 6371, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
@@ -43,7 +81,6 @@ function updateHeading(rawDeg) {
   if (smoothHeading === null) {
     smoothHeading = target;
   } else {
-    // Плавное сглаживание по кратчайшей дуге (без рывков при переходе через 0/360)
     let diff = ((target - smoothHeading + 540) % 360) - 180;
     smoothHeading = (smoothHeading + diff * 0.15 + 360) % 360;
   }
@@ -71,7 +108,13 @@ function cleanText(str) {
 
 async function syncAlerts() {
   try {
-    if (!userRegion && uLat !== null) await detectRegion(uLat, uLon);
+    const lat = uLat !== null ? uLat : 56.6344;
+    const lon = uLon !== null ? uLon : 47.8998;
+
+    if (!isTestMode && !userRegion && uLat !== null) {
+      await detectRegion(uLat, uLon);
+    }
+
     const res = await fetch(DATA_URL + '?t=' + Date.now());
     const data = await res.json();
     const active = (data.points || []).filter(p =>
@@ -81,9 +124,13 @@ async function syncAlerts() {
 
     let matched = [];
     active.forEach(p => {
-      const g = calcGeo(uLat, uLon, p.lat, p.lon);
-      const inReg = userRegion && ((p.loc || '').toLowerCase().includes(userRegion) || (p.text || '').toLowerCase().includes(userRegion));
-      if (inReg || g.dist <= 250) matched.push({ p, g, inReg });
+      const g = calcGeo(lat, lon, p.lat, p.lon);
+      if (isTestMode) {
+        matched.push({ p, g, inReg: true });
+      } else {
+        const inReg = userRegion && ((p.loc || '').toLowerCase().includes(userRegion) || (p.text || '').toLowerCase().includes(userRegion));
+        if (inReg || g.dist <= 250) matched.push({ p, g, inReg });
+      }
     });
 
     matched.sort((a, b) => (b.inReg - a.inReg) || (a.g.dist - b.g.dist));
@@ -92,12 +139,12 @@ async function syncAlerts() {
     if (!near) {
       banner.className = 'banner safe';
       comp.className = 'compass safe';
-      document.getElementById('title').textContent = 'В РЕГИОНЕ СПОКОЙНО';
+      document.getElementById('title').textContent = isTestMode ? '[ТЕСТ] В ИСТОЧНИКЕ НЕТ УГРОЗ' : 'В РЕГИОНЕ СПОКОЙНО';
       document.getElementById('time').textContent = 'Обновлено: ' + (data.updated_at || '');
-      document.getElementById('desc').textContent = userRegion
-        ? `По вашему региону (${userRegion.toUpperCase()}) активных тревог нет.`
-        : 'Активных угроз в вашем регионе не зафиксировано.';
-      document.getElementById('icon').innerHTML = SVG.safe;
+      document.getElementById('desc').textContent = isTestMode
+        ? 'В данный момент во всем файле данных нет ни одной активной фиксации.'
+        : (userRegion ? `По вашему региону (${userRegion.toUpperCase()}) активных тревог нет.` : 'Активных угроз в вашем регионе не зафиксировано.');
+      iconEl.innerHTML = SVG.safe;
       document.getElementById('vDir').textContent = '—';
       document.getElementById('vDist').textContent = '—';
       document.getElementById('vEta').textContent = '—';
@@ -110,10 +157,11 @@ async function syncAlerts() {
 
     banner.className = isM ? 'banner missile' : 'banner';
     comp.className = isM ? 'compass missile' : 'compass';
-    document.getElementById('title').textContent = isM ? 'РАКЕТНАЯ ОПАСНОСТЬ!' : 'БЕСПИЛОТНАЯ ОПАСНОСТЬ!';
+    const baseTitle = isM ? 'РАКЕТНАЯ ОПАСНОСТЬ!' : 'БЕСПИЛОТНАЯ ОПАСНОСТЬ!';
+    document.getElementById('title').textContent = isTestMode ? `[ТЕСТ 5с] ${baseTitle}` : baseTitle;
     document.getElementById('time').textContent = 'Время фиксации: ' + near.p.ts;
     document.getElementById('desc').textContent = cleanText(near.p.text);
-    document.getElementById('icon').innerHTML = isM ? SVG.missile : SVG.uav;
+    iconEl.innerHTML = isM ? SVG.missile : SVG.uav;
     document.getElementById('vDir').textContent = dirName(near.g.brng);
     document.getElementById('vDist').textContent = Math.round(near.g.dist) + ' км';
     document.getElementById('vEta').textContent = '~' + eta + ' мин';
