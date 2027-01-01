@@ -104,28 +104,42 @@ async function syncAlerts() {
   }
 }
 
-let hasAbsolute = false;
+let sensorActive = false;
+
+function updateHeading(deg) {
+  const screenAngle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+  heading = (deg + screenAngle + 360) % 360;
+  renderCompass();
+}
 
 function onOrient(e) {
-  const isAbs = (e.type === 'deviceorientationabsolute') || (e.absolute === true) || (typeof e.webkitCompassHeading === 'number');
-  if (isAbs) hasAbsolute = true;
-  else if (hasAbsolute) return;
-
-  let compass = null;
+  if (sensorActive) return;
   if (typeof e.webkitCompassHeading === 'number') {
-    compass = e.webkitCompassHeading;
-  } else if (typeof e.alpha === 'number') {
-    compass = (360 - e.alpha + 180) % 360;
-  }
-
-  if (compass !== null) {
-    const screenAngle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
-    heading = (compass + screenAngle + 360) % 360;
-    renderCompass();
+    updateHeading(e.webkitCompassHeading);
+  } else if (e.type === 'deviceorientationabsolute' && typeof e.alpha === 'number') {
+    updateHeading(360 - e.alpha);
+  } else if (e.absolute === true && typeof e.alpha === 'number') {
+    updateHeading(360 - e.alpha);
   }
 }
 
 document.getElementById('btn').addEventListener('click', async () => {
+  // 1. Пробуем современный AbsoluteOrientationSensor (Android / Chrome / MAX WebView)
+  if ('AbsoluteOrientationSensor' in window) {
+    try {
+      const sensor = new AbsoluteOrientationSensor({ frequency: 30, referenceFrame: 'device' });
+      sensor.addEventListener('reading', () => {
+        sensorActive = true;
+        const [x, y, z, w] = sensor.quaternion;
+        const yaw = Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
+        const deg = (360 - (yaw * 180 / Math.PI)) % 360;
+        updateHeading(deg);
+      });
+      sensor.start();
+    } catch (e) {}
+  }
+
+  // 2. Запасной вариант для iOS и старых браузеров
   if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
     try {
       if (await DeviceOrientationEvent.requestPermission() === 'granted') {
