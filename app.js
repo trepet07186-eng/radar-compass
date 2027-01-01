@@ -107,17 +107,14 @@ async function syncAlerts() {
 let hasAbsolute = false;
 
 function onOrient(e) {
-  if (e.type === 'deviceorientationabsolute') {
-    hasAbsolute = true;
-  } else if (hasAbsolute) {
-    return;
-  }
+  const isAbs = (e.type === 'deviceorientationabsolute') || (e.absolute === true) || (typeof e.webkitCompassHeading === 'number');
+  if (isAbs) hasAbsolute = true;
+  else if (hasAbsolute) return;
 
   let compass = null;
-
   if (typeof e.webkitCompassHeading === 'number') {
     compass = e.webkitCompassHeading;
-  } else if (e.alpha !== null && (e.absolute === true || e.type === 'deviceorientationabsolute')) {
+  } else if (typeof e.alpha === 'number') {
     compass = 360 - e.alpha;
   }
 
