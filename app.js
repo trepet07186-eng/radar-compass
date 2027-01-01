@@ -104,10 +104,28 @@ async function syncAlerts() {
   }
 }
 
+let hasAbsolute = false;
+
 function onOrient(e) {
-  if (e.webkitCompassHeading) heading = e.webkitCompassHeading;
-  else if (e.alpha !== null) heading = 360 - e.alpha;
-  renderCompass();
+  if (e.type === 'deviceorientationabsolute') {
+    hasAbsolute = true;
+  } else if (hasAbsolute) {
+    return;
+  }
+
+  let compass = null;
+
+  if (typeof e.webkitCompassHeading === 'number') {
+    compass = e.webkitCompassHeading;
+  } else if (e.alpha !== null && (e.absolute === true || e.type === 'deviceorientationabsolute')) {
+    compass = 360 - e.alpha;
+  }
+
+  if (compass !== null) {
+    const screenAngle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+    heading = (compass + screenAngle + 360) % 360;
+    renderCompass();
+  }
 }
 
 document.getElementById('btn').addEventListener('click', async () => {
