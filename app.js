@@ -31,27 +31,58 @@ function renderCompass() {
   document.getElementById('arrow').style.transform = `rotate(${(targetAz - heading + 360) % 360}deg)`;
 }
 
+let userRegion = '';
+
+async function detectRegion(lat, lon) {
+  try {
+    const h = ['nominatim', 'openstreetmap', 'org'].join('.');
+    const r = await fetch(`https://${h}/reverse?format=json&lat=${lat}&lon=${lon}&zoom=5&accept-language=ru`);
+    const j = await r.json();
+    const st = (j.address && (j.address.state || j.address.region)) || '';
+    userRegion = st.toLowerCase().replace(/республика|область|край|автономный округ/g, '').trim();
+  } catch (e) {}
+}
+
+function cleanText(str) {
+  const txt = document.createElement('textarea');
+  txt.innerHTML = (str || '').replace(/<[^>]*>?/gm, '').trim();
+  return txt.value;
+}
+
 async function syncAlerts() {
   try {
+    if (!userRegion && uLat) await detectRegion(uLat, uLon);
     const res = await fetch(DATA_URL + '?t=' + Date.now());
     const data = await res.json();
-    const active = (data.points || []).filter(p => ['fresh', 'medium', 'missile'].includes(p.state));
+    const active = (data.points || []).filter(p =>
+      ['fresh', 'medium', 'missile'].includes(p.state) && p.missile_phase !== 'faded'
+    );
     const banner = document.getElementById('banner'), comp = document.getElementById('compass');
 
-    if (!active.length) {
-      banner.className = 'banner safe'; comp.className = 'compass safe';
-      document.getElementById('title').textContent = 'АКТИВНЫХ УГРОЗ НЕТ';
-      document.getElementById('time').textContent = 'Обновлено: ' + (data.updated_at || '');
-      document.getElementById('desc').textContent = 'По данным мониторинга активных целей нет.';
-      document.getElementById('icon').innerHTML = SVG.safe;
-      return;
-    }
-
-    let near = null;
+    // Ищем совпадение по региону пользователя или ближайшую цель в пределах 250 км (соседний регион)
+    let matched = [];
     active.forEach(p => {
       const g = calcGeo(uLat, uLon, p.lat, p.lon);
-      if (!near || g.dist < near.g.dist) near = { p, g };
+      const inReg = userRegion && ((p.loc || '').toLowerCase().includes(userRegion) || (p.text || '').toLowerCase().includes(userRegion));
+      if (inReg || g.dist <= 250) matched.push({ p, g, inReg });
     });
+
+    matched.sort((a, b) => (b.inReg - a.inReg) || (a.g.dist - b.g.dist));
+    const near = matched[0] || null;
+
+    if (!near) {
+      banner.className = 'banner safe'; comp.className = 'compass safe';
+      document.getElementById('title').textContent = 'В РЕГИОНЕ СПОКОЙНО';
+      document.getElementById('time').textContent = 'Обновлено: ' + (data.updated_at || '');
+      document.getElementById('desc').textContent = userRegion
+        ? `По вашему региону (${userRegion.toUpperCase()}) активных тревог нет.`
+        : 'Активных угроз в вашем регионе не зафиксировано.';
+      document.getElementById('icon').innerHTML = SVG.safe;
+      document.getElementById('vDir').textContent = '—';
+      document.getElementById('vDist').textContent = '—';
+      document.getElementById('vEta').textContent = '—';
+      return;
+    }
 
     const isM = near.p.state === 'missile' || near.p.is_missile_alert;
     const eta = Math.max(1, Math.round((near.g.dist / (isM ? 850 : 140)) * 60));
@@ -61,7 +92,7 @@ async function syncAlerts() {
     comp.className = isM ? 'compass missile' : 'compass';
     document.getElementById('title').textContent = isM ? 'РАКЕТНАЯ ОПАСНОСТЬ!' : 'БЕСПИЛОТНАЯ ОПАСНОСТЬ!';
     document.getElementById('time').textContent = 'Время фиксации: ' + near.p.ts;
-    document.getElementById('desc').textContent = near.p.text.replace(/<[^>]*>?/gm, '').trim();
+    document.getElementById('desc').textContent = cleanText(near.p.text);
     document.getElementById('icon').innerHTML = isM ? SVG.missile : SVG.uav;
     document.getElementById('vDir').textContent = dirName(near.g.brng);
     document.getElementById('vDist').textContent = Math.round(near.g.dist) + ' км';
@@ -72,6 +103,7 @@ async function syncAlerts() {
     document.getElementById('desc').textContent = 'Не удалось прочитать файл данных.';
   }
 }
+
 function onOrient(e) {
   if (e.webkitCompassHeading) heading = e.webkitCompassHeading;
   else if (e.alpha !== null) heading = 360 - e.alpha;
