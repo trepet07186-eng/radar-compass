@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Компас Оповещения</title>
+  <meta property="og:title" content="Мониторинг воздушной обстановки">
+  <meta property="og:description" content="Направление угрозы, время объявления и расчёт подлёта">
+  <meta property="og:image" content="/api/og">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="banner" class="banner safe">
+    <div id="title" class="title">ОЖИДАНИЕ ЗАПУСКА</div>
+    <div id="time" class="time">Нажмите кнопку ниже</div>
+    <div id="desc" class="desc">Приложение определит вашу геопозицию и покажет направление до ближайшей фиксации</div>
+  </div>
+  <div id="compass" class="compass safe">
+    <div id="ring" class="ring">
+      <span class="c-mark n">С</span><span class="c-mark e">В</span>
+      <span class="c-mark s">Ю</span><span class="c-mark w">З</span>
+    </div>
+    <div id="arrow" class="arrow"></div>
+    <div id="icon" class="icon-box"></div>
+  </div>
+  <div class="grid">
+    <div class="cell"><div id="vDir" class="val">—</div><div class="lbl">Откуда ждать</div></div>
+    <div class="cell"><div id="vDist" class="val">—</div><div class="lbl">Дистанция</div></div>
+    <div class="cell"><div id="vEta" class="val">—</div><div class="lbl">Подлёт (прибл.)</div></div>
+  </div>
+  <button id="btn" class="btn">Включить компас и GPS</button>
+  <div class="note">Схематичный расчёт по публичным данным. Не заменяет официальные оповещения МЧС / РСЧС.</div>
+  <script src="app.js"></script>
+</body>
+</html>
